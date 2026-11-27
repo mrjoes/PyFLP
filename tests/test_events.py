@@ -4,6 +4,26 @@ import pytest
 
 from pyflp._events import AsciiEvent, EventEnum, EventTree, U8Event, WORD
 from pyflp.exceptions import EventIDOutOfRange, InvalidEventChunkSize
+from pyflp.project import ProjectID
+
+
+def test_event_enum_resolves_known_id():
+    member = ProjectID.FLVersion
+    assert EventEnum(member.value) is member
+    assert EventEnum(member) is member
+
+
+def test_event_enum_caches_unknown_id():
+    member = EventEnum(0xAC)
+    assert type(member) is EventEnum
+    assert member.value == 0xAC
+    assert EventEnum(0xAC) is member
+
+
+@pytest.mark.parametrize("value", [-1, 256])
+def test_event_enum_rejects_invalid_id(value):
+    with pytest.raises(ValueError, match="not a valid EventEnum"):
+        EventEnum(value)
 
 
 def test_id_out_of_range():

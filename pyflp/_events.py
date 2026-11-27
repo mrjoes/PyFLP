@@ -51,6 +51,15 @@ NEW_TEXT_IDS: Final = (
 
 
 class _EventEnumMeta(enum.EnumMeta):
+    def __call__(cls, value: Any, *args: Any, **kwargs: Any) -> Any:
+        if cls is EventEnum and not args and not kwargs:
+            # Python 3.13 rejects empty enums before calling _missing_.
+            member = cls._missing_(value)
+            if member is None:
+                raise ValueError(f"{value!r} is not a valid {cls.__name__}")
+            return member
+        return super().__call__(value, *args, **kwargs)
+
     def __contains__(self, obj: object) -> bool:
         """Whether ``obj`` is one of the integer values of enum members.
 
