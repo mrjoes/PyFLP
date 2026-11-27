@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Meowrium/PyFLP](https://github.com/Meowrium/PyFLP): version-specific playlist
   records, FL 26 length-prefixed event `0xAC`, header notes, and missing channel display groups.
 - Preserve undecodable modern event payloads when saving and support open-ended model slices.
+- Parse tagged `0xAC` events in FL Studio 26.1.7 saves and preserve unedited track heights exactly.
 
 ## [2.2.1] - 2023-06-05
 

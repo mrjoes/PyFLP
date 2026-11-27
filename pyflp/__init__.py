@@ -62,7 +62,8 @@ from pyflp.project import VALID_PPQS, FileFormat, Project, ProjectID
 __all__ = ["parse", "save"]
 
 FLP_HEADER = struct.Struct("4sIh2H")
-_FL26_LENGTH_PREFIXED_ID = 0xAC
+_FL26_SPECIAL_EVENT_ID = 0xAC
+_FL26_TAGGED_WIDTHS = {0: 4, 1: 2}
 
 if sys.version_info < (3, 11):  # https://github.com/Bobronium/fastenum/issues/2
     import fastenum
@@ -71,7 +72,7 @@ if sys.version_info < (3, 11):  # https://github.com/Bobronium/fastenum/issues/2
 
 
 class _FL26LengthPrefixedEvent(UnknownDataEvent):
-    ALLOWED_IDS = (_FL26_LENGTH_PREFIXED_ID,)
+    ALLOWED_IDS = (_FL26_SPECIAL_EVENT_ID,)
     _length_prefixed = True
 
 
@@ -124,19 +125,29 @@ def parse(file: pathlib.Path | str) -> Project:
 
     plug_name = None
     str_type: type[AsciiEvent] | type[UnicodeEvent] | None = None
+    fl_version: tuple[int, ...] = ()
     fl_major = 0
     stream.seek(22)  # Back to start of events
     while stream.tell() < file_size:
         event_type: type[AnyEvent] | None = None
         id = EventEnum(int.from_bytes(stream.read(1), "little"))
 
-        if id == _FL26_LENGTH_PREFIXED_ID and fl_major >= 26:
-            # Earlier versions, including FL 2024/2025, still use a DWORD here.
-            size = c.VarInt.parse_stream(stream)
-            value = stream.read(size)
-            if len(value) != size:
-                raise c.StreamError("Truncated FL26 event 0xAC")
-            events.append(_FL26LengthPrefixedEvent(id, value))
+        if id == _FL26_SPECIAL_EVENT_ID and fl_major >= 26:
+            if fl_version[:3] >= (26, 1, 7):
+                # FL 26.1.7 uses a tag followed by a WORD or DWORD, not a length.
+                tag = stream.read(1)
+                if not tag or tag[0] not in _FL26_TAGGED_WIDTHS:
+                    raise c.StreamError("Missing or unknown tag for FL26 event 0xAC")
+                width = _FL26_TAGGED_WIDTHS[tag[0]]
+                events.append(
+                    UnknownDataEvent(id, tag + stream.read(width), fixed_payload_size=1 + width)
+                )
+            else:
+                size = c.VarInt.parse_stream(stream)
+                value = stream.read(size)
+                if len(value) != size:
+                    raise c.StreamError("Truncated FL26 event 0xAC")
+                events.append(_FL26LengthPrefixedEvent(id, value))
             continue
 
         if id < WORD:
@@ -150,9 +161,9 @@ def parse(file: pathlib.Path | str) -> Project:
             value = stream.read(size)
 
         if id == ProjectID.FLVersion:
-            parts = [int(part) for part in value.decode("ascii").rstrip("\0").split(".")]
-            fl_major = parts[0]
-            if parts[:2] >= [11, 5]:
+            fl_version = tuple(int(part) for part in value.decode("ascii").rstrip("\0").split("."))
+            fl_major = fl_version[0]
+            if fl_version[:2] >= (11, 5):
                 str_type = UnicodeEvent
             else:
                 str_type = AsciiEvent
