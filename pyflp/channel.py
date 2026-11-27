@@ -1565,7 +1565,7 @@ class ChannelRack(EventModel, ModelCollection[Channel]):
         for et in self.events.divide(ChannelID.New, *ChannelID, *PluginID):
             iid = et.first(ChannelID.New).value
             typ = et.first(ChannelID.Type).value
-            groupnum = et.first(ChannelID.GroupNum).value
+            groupnum = et.first(ChannelID.GroupNum).value if ChannelID.GroupNum in et else -1
 
             ct = Channel  # prevent type error and logic failure below
             if typ == ChannelType.Automation:
@@ -1583,7 +1583,8 @@ class ChannelRack(EventModel, ModelCollection[Channel]):
                     ct = Sampler
 
             if iid is not None:
-                cur_ch = ch_dict[iid] = ct(et, channels=ch_dict, group=groups[groupnum])
+                group = groups[groupnum] if 0 <= groupnum < len(groups) else DisplayGroup(et)
+                cur_ch = ch_dict[iid] = ct(et, channels=ch_dict, group=group)
                 yield cur_ch
 
     def __len__(self) -> int:

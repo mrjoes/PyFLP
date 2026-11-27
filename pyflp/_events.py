@@ -104,12 +104,13 @@ class EventBase(Generic[T]):
 
     STRUCT: c.Construct[T, T]
     ALLOWED_IDS: ClassVar[Sequence[int]] = []
+    _length_prefixed: ClassVar[bool] = False  # Override fixed-width framing for specific events.
 
     def __init__(self, id: EventEnum, data: bytes, **kwds: Any) -> None:
         if self.ALLOWED_IDS and id not in self.ALLOWED_IDS:
             raise EventIDOutOfRange(id, *self.ALLOWED_IDS)
 
-        if id < TEXT:
+        if not self._length_prefixed and id < TEXT:
             if id < WORD:
                 expected_size = 1
             elif id < DWORD:
@@ -138,7 +139,7 @@ class EventBase(Generic[T]):
         id = c.Byte.build(self.id)
         data = self.STRUCT.build(self.value, **self._kwds)
 
-        if self.id < TEXT:
+        if not self._length_prefixed and self.id < TEXT:
             return id + data
 
         length = c.VarInt.build(len(data))
@@ -151,7 +152,7 @@ class EventBase(Generic[T]):
     def size(self) -> int:
         """Serialised event size (in bytes)."""
 
-        if self.id >= TEXT:
+        if self._length_prefixed or self.id >= TEXT:
             return len(bytes(self))
         elif self.id >= DWORD:
             return 5

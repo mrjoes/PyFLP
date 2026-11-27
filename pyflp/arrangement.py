@@ -82,12 +82,23 @@ class PlaylistEvent(ListEventBase):
             "start_offset" / c.Float32l,  # 28
             "end_offset" / c.Float32l,  # 32
             "_u3" / c.If(c.this._params["new"], c.Bytes(28)) * "New in FL 21",  # 60
+            "_u4" / c.If(c.this._params["fl2025"], c.Bytes(20)) * "New in FL 2024/2025",  # 80
+            "_u5" / c.If(c.this._params["fl26"], c.Bytes(8)) * "New in FL 26",  # 88
         )
     )
-    SIZES = [32, 60]
+    SIZES = [32, 60, 80, 88]
 
-    def __init__(self, id: EventEnum, data: bytes) -> None:
-        super().__init__(id, data, new=not len(data) % 60)
+    def __init__(self, id: EventEnum, data: bytes, version: int | None = None) -> None:
+        if version is not None:
+            # Record sizes share common multiples, so prefer the project version.
+            size = 88 if version >= 26 else 80 if version >= 24 else 60 if version >= 21 else 32
+        else:
+            # With no version, preserve the original 60-byte interpretation first.
+            size = next((size for size in (60, 80, 88) if len(data) % size == 0), 32)
+
+        if len(data) % size:
+            raise c.StreamError(f"Playlist payload is not a multiple of {size}-byte records")
+        super().__init__(id, data, new=size >= 60, fl2025=size >= 80, fl26=size >= 88)
 
 
 @enum.unique
@@ -378,7 +389,9 @@ class Arrangement(EventModel):
         patterns = {pattern.iid: pattern for pattern in self._kw["patterns"]}
 
         if ArrangementID.Playlist in self.events.ids:
-            pl_evt = cast(PlaylistEvent, self.events.first(ArrangementID.Playlist))
+            event = self.events.first(ArrangementID.Playlist)
+            if isinstance(event, PlaylistEvent):
+                pl_evt = event
 
         for track_idx, ed in enumerate(self.events.divide(TrackID.Data, *TrackID)):
             if pl_evt is None:

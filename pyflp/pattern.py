@@ -339,14 +339,15 @@ class Patterns(EventModel, ModelCollection[Pattern]):
     # Once for note and controller events and again for the rest of them.
     def __iter__(self) -> Iterator[Pattern]:
         """An iterator over the patterns found in the project."""
-        cur_pat_id = 0
+        cur_pat_id: int | None = None
         tmp_dict: DefaultDict[int, list[IndexedEvent]] = defaultdict(list)
 
         for ie in self.events.lst:
             if ie.e.id == PatternID.New:
                 cur_pat_id = ie.e.value
 
-            if ie.e.id in (*PatternID, *TimeMarkerID):
+            # FL26 can write header notes before the first real pattern.
+            if cur_pat_id is not None and ie.e.id in (*PatternID, *TimeMarkerID):
                 tmp_dict[cur_pat_id].append(ie)
 
         for events in tmp_dict.values():

@@ -54,6 +54,7 @@ from pyflp._events import (
     UnicodeEvent,
     UnknownDataEvent,
 )
+from pyflp.arrangement import PlaylistEvent
 from pyflp.exceptions import HeaderCorrupted, VersionNotDetected
 from pyflp.plugin import PluginID, get_event_by_internal_name
 from pyflp.project import VALID_PPQS, FileFormat, Project, ProjectID
@@ -61,11 +62,17 @@ from pyflp.project import VALID_PPQS, FileFormat, Project, ProjectID
 __all__ = ["parse", "save"]
 
 FLP_HEADER = struct.Struct("4sIh2H")
+_FL26_LENGTH_PREFIXED_ID = 0xAC
 
 if sys.version_info < (3, 11):  # https://github.com/Bobronium/fastenum/issues/2
     import fastenum
 
     fastenum.enable()  # 33% faster parse()
+
+
+class _FL26LengthPrefixedEvent(UnknownDataEvent):
+    ALLOWED_IDS = (_FL26_LENGTH_PREFIXED_ID,)
+    _length_prefixed = True
 
 
 def parse(file: pathlib.Path | str) -> Project:
@@ -117,10 +124,20 @@ def parse(file: pathlib.Path | str) -> Project:
 
     plug_name = None
     str_type: type[AsciiEvent] | type[UnicodeEvent] | None = None
+    fl_major = 0
     stream.seek(22)  # Back to start of events
     while stream.tell() < file_size:
         event_type: type[AnyEvent] | None = None
         id = EventEnum(int.from_bytes(stream.read(1), "little"))
+
+        if id == _FL26_LENGTH_PREFIXED_ID and fl_major >= 26:
+            # Earlier versions, including FL 2024/2025, still use a DWORD here.
+            size = c.VarInt.parse_stream(stream)
+            value = stream.read(size)
+            if len(value) != size:
+                raise c.StreamError("Truncated FL26 event 0xAC")
+            events.append(_FL26LengthPrefixedEvent(id, value))
+            continue
 
         if id < WORD:
             value = stream.read(1)
@@ -133,8 +150,9 @@ def parse(file: pathlib.Path | str) -> Project:
             value = stream.read(size)
 
         if id == ProjectID.FLVersion:
-            parts = value.decode("ascii").rstrip("\0").split(".")
-            if [int(part) for part in parts][0:2] >= [11, 5]:
+            parts = [int(part) for part in value.decode("ascii").rstrip("\0").split(".")]
+            fl_major = parts[0]
+            if parts[:2] >= [11, 5]:
                 str_type = UnicodeEvent
             else:
                 str_type = AsciiEvent
@@ -155,15 +173,26 @@ def parse(file: pathlib.Path | str) -> Project:
                 if str_type is None:  # pragma: no cover
                     raise VersionNotDetected  # ! This should never happen
                 event_type = str_type
-
-                if id == PluginID.InternalName:
-                    plug_name = event_type(id, value).value
             elif id == PluginID.Data and plug_name is not None:
                 event_type = get_event_by_internal_name(plug_name)
             else:
                 event_type = UnknownDataEvent
 
-        events.append(event_type(id, value))
+        try:
+            if event_type is PlaylistEvent:
+                event: AnyEvent = PlaylistEvent(id, value, version=fl_major or None)
+            else:
+                event = event_type(id, value)
+        except (c.ConstructError, UnicodeError):
+            if fl_major < 24 or id == ProjectID.FLVersion:
+                raise
+            # Newer projects can reuse event IDs for layouts we don't know yet.
+            # Keep the bytes rather than dropping the event or aborting the parse.
+            event = UnknownDataEvent(id, value)
+
+        if id == PluginID.InternalName:
+            plug_name = event.value if isinstance(event, (AsciiEvent, UnicodeEvent)) else None
+        events.append(event)
 
     return Project(
         EventTree(init=(IndexedEvent(r, e) for r, e in enumerate(events))),
