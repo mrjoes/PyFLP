@@ -56,7 +56,7 @@ from pyflp._events import (
 )
 from pyflp.arrangement import PlaylistEvent
 from pyflp.exceptions import HeaderCorrupted, VersionNotDetected
-from pyflp.plugin import PluginID, get_event_by_internal_name
+from pyflp.plugin import PluginID, VSTPluginEvent, get_event_by_internal_name
 from pyflp.project import VALID_PPQS, FileFormat, Project, ProjectID
 
 __all__ = ["parse", "save"]
@@ -195,10 +195,9 @@ def parse(file: pathlib.Path | str) -> Project:
             else:
                 event = event_type(id, value)
         except (c.ConstructError, UnicodeError):
-            if fl_major < 24 or id == ProjectID.FLVersion:
+            if id == ProjectID.FLVersion or (fl_major < 24 and event_type is not VSTPluginEvent):
                 raise
-            # Newer projects can reuse event IDs for layouts we don't know yet.
-            # Keep the bytes rather than dropping the event or aborting the parse.
+            # Preserve unrecognized modern layouts and incomplete VST wrappers as raw bytes.
             event = UnknownDataEvent(id, value)
 
         if id == PluginID.InternalName:

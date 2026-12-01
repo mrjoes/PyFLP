@@ -16,6 +16,7 @@ from pyflp.plugin import (
     Plucked,
     PluginID,
     Soundgoodizer,
+    VST3State,
     VSTPlugin,
     WrapperPage,
 )
@@ -116,6 +117,8 @@ def test_vst_plugin():
     djmfilter = get_plugin("xfer-djmfilter.fst", VSTPlugin)
     assert djmfilter.name == "DJMFilter"
     assert djmfilter.vendor == "Xfer Records"
+    assert len(djmfilter.state) == 66
+    assert djmfilter.vst3_state is None
     assert (
         djmfilter.plugin_path
         == r"C:\Program Files\Common Files\VST2\Xfer Records\DJMFilter_x64.dll"
@@ -164,3 +167,12 @@ def test_fruity_wrapper():
     assert not wrapper.ui.always_update
     assert wrapper.ui.dpi_aware
     assert not wrapper.ui.scale_editor
+
+
+def test_vst3_state_from_loopcloud_preset():
+    wrapper = get_plugin("fruity-wrapper.fst", VSTPlugin)
+    raw_state = wrapper.state
+    assert wrapper.name == "Loopcloud"
+    assert len(raw_state) == 370
+    assert wrapper.vst3_state == VST3State(raw_state[92:], None)
+    assert wrapper.state == raw_state
